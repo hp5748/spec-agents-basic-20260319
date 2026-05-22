@@ -10,8 +10,7 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, Query, HTTPException
 from pydantic import BaseModel
 
-from ..dependencies import get_session_id
-from ...memory import get_memory_manager
+from ..dependencies import get_session_id, get_memory
 
 
 logger = logging.getLogger(__name__)
@@ -47,7 +46,7 @@ async def get_session(session_id: str):
 
     返回指定会话的所有消息。
     """
-    memory_manager = get_memory_manager()
+    memory_manager = get_memory()
 
     messages = await memory_manager.get_messages(session_id)
     has_summary = await memory_manager.has_summary(session_id)
@@ -67,7 +66,7 @@ async def clear_session(session_id: str):
 
     删除指定会话的所有消息。
     """
-    memory_manager = get_memory_manager()
+    memory_manager = get_memory()
 
     await memory_manager.clear_session(session_id)
 
@@ -81,7 +80,7 @@ async def summarize_session(session_id: str):
 
     对当前会话进行总结并压缩历史。
     """
-    memory_manager = get_memory_manager()
+    memory_manager = get_memory()
 
     summary = await memory_manager.force_summarize(session_id)
 
@@ -105,7 +104,7 @@ async def get_summary(session_id: str):
 
     返回当前会话的摘要内容。
     """
-    memory_manager = get_memory_manager()
+    memory_manager = get_memory()
 
     summary = await memory_manager.get_summary(session_id)
 

@@ -1,0 +1,21 @@
+========================================
+  Super Agent - Web 服务启动脚本
+========================================
+
+[1/3] 检查依赖...
+[2/3] 初始化测试数据库...
+[3/3] 启动 Web 服务...
+
+访问地址: http://localhost:8000
+API 文档: http://localhost:8000/docs
+
+按 Ctrl+C 停止服务
+
+INFO:     Will watch for changes in these directories: ['C:\\projects\\spec\\spec-agents-basic-20260319']
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     Started reloader process [3884] using StatReload
+INFO:     Started server process [4964]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+WARNING:  StatReload detected changes in 'src\agent\stream_agent.py'. Reloading...
+ 

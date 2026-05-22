@@ -13,7 +13,8 @@ MCP (Model Context Protocol) 模块使系统能够连接外部 MCP 服务器，�
 | HTTP 传输 | ✅ 已实现 | `src/mcp/transport/http.py` |
 | MCP 客户端 | ✅ 已实现 | `src/mcp/client.py` |
 | 工具匹配器 | ✅ 已实现 | `src/mcp/tool_matcher.py` |
-| StreamAgent 集成 | ✅ 已实现 | 统一路由：Skill → SubAgent → MCP → LLM |
+| MCPProvider 注册 | ✅ 已实现 | `src/tools/providers/mcp_provider.py` 实现 IToolProvider |
+| StreamAgent 集成 | ✅ 已实现 | 通过 ToolRegistry 直接执行 MCP 工具 |
 
 ---
 
@@ -119,21 +120,18 @@ class MCPServerConfig:
 
 ## 使用方式
 
-### StreamAgent 自动路由
+### StreamAgent 集成（通过 MCPProvider）
 
 ```python
-from src.agent.stream_agent import StreamAgent
+from src.tools.providers.mcp_provider import MCPProvider
 
-agent = StreamAgent(
-    session_id="test",
-    project_root="."
-)
+# 在 FastAPI lifespan 中，MCP 工具通过 MCPProvider 注册到 ToolRegistry
+mcp_provider = MCPProvider(mcp_client)
+await mcp_provider.discover_tools()
+mcp_provider.register_to_registry(runtime.tool_registry)
 
-# 自动路由：Skill → SubAgent → MCP → LLM
-response = await agent.chat("读取 README.md 文件")
-
-# 响应会包含调用链签名：
-# "文件内容...\n\n[MCP: filesystem]"
+# Agent Loop 执行时通过 ToolRegistry 直接调用
+# LLM → tool_registry.get("mcp.server.tool") → tool.execute()
 ```
 
 ### MCPClient 直接调用
@@ -255,4 +253,4 @@ src/mcp/
 
 ---
 
-*文档更新时间: 2026-03-20*
+*文档更新时间: 2026-05-21*

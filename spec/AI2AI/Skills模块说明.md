@@ -2,19 +2,19 @@
 
 ## 概述
 
-Skills 是一个高级能力抽象层，用于扩展 Agent 的功能。
+Skills 模块采用 agentskills.io 标准，支持渐进式加载（Progressive Disclosure）。
 
 ### 当前状态
 
 | 功能 | 状态 | 说明 |
 |------|------|------|
-| Skill 元数据加载 | ✅ 已实现 | `src/skill_loader.py` |
-| SKILL.md 解析 | ✅ 已实现 | YAML Front Matter |
-| executor.py 动态加载 | ✅ 已实现 | `src/skill_executor.py` |
-| 意图识别 | ✅ 已实现 | `src/intent/recognizer.py` |
-| Skill 路由 | ✅ 已实现 | 已集成到 `StreamAgent` |
-| Web API 集成 | ✅ 已实现 | `src/web/routes/chat.py` 使用 StreamAgent |
-| 端到端验证 | ✅ 已验证 | 输入"查询张三"触发 sqlite-query-skill |
+| Skill 发现（Discovery） | ✅ | `src/skills/discovery.py` — yaml.safe_load() 解析 SKILL.md 元数据 |
+| Skill 激活（Activation） | ✅ | `src/skills/activation.py` — 按需加载 prose/executor/templates/references |
+| Skill 执行（Execution） | ✅ | `src/skills/execution.py` — 输入校验 → 执行 → 输出校验 |
+| SkillProvider 注册 | ✅ | `src/tools/providers/skill_provider.py` — 实现 IToolProvider，注册到 ToolRegistry |
+| 纯提示词 Skill | ✅ | 无 executor.py 的 Skill 通过 prose 注入系统提示词工作 |
+| StreamAgent 集成 | ✅ | Agent Loop 通过 ToolRegistry 直接执行 |
+| Web API 集成 | ✅ | `/api/chat/stream` 和 `/api/chat/message` |
 
 ---
 
@@ -30,321 +30,226 @@ skills/                           # 技能根目录
 │   └── scripts/
 │       └── executor.py           # 执行脚本
 │
-├── sqlite-query-skill/           # SQLite 查询技能（已实现）
+├── sqlite-query-skill/           # SQLite 查询技能
 │   ├── SKILL.md
 │   └── scripts/
 │       └── executor.py
 │
-├── http-example-skill/           # HTTP 示例技能
-│   └── SKILL.md
+├── skill-creator/                # Skill 创建工具（元技能）
+│   ├── SKILL.md
+│   └── scripts/
+│       └── executor.py
 │
-├── mcp-example-skill/            # MCP 示例技能
-│   └── SKILL.md
+├── big-data-study/               # 大数据学习助手
+│   ├── SKILL.md
+│   └── scripts/
+│       └── executor.py
 │
-└── shell-example-skill/          # Shell 示例技能
-    └── SKILL.md
+└── frontend-design/              # 前端设计助手（纯提示词 Skill）
+    ├── SKILL.md
+    └── LICENSE.txt
 ```
 
 ---
 
 ## SKILL.md 配置规范
 
-### YAML Front Matter
+### 简洁格式（纯提示词 Skill）
 
 ```yaml
 ---
-# ==========================================
-# 基础元数据（必需）
-# ==========================================
+name: frontend-design
+description: 前端界面设计专家
+---
+
+（SKILL.md 正文：指导 LLM 如何进行前端设计的 prose）
+```
+
+### 完整格式（带 executor 的 Skill）
+
+```yaml
+---
 name: skill-name
 description: 技能描述
 version: 1.0.0
 author: your-name
 tags: [tag1, tag2]
-
-# ==========================================
-# 意图与触发（关键！）
-# ==========================================
+tier: optional                    # built-in / optional / community
+category: coding                  # coding / creative / productivity / research
 intents:
   - intent_code1
-  - intent_code2
 keywords:
   - 关键词1
-  - 关键词2
 examples:
   - "示例输入1"
-  - "示例输入2"
-
-# ==========================================
-# 适配器配置
-# ==========================================
 adapter:
-  type: python          # python / http / mcp / shell
+  type: python
   entry: scripts/executor.py
-
-# ==========================================
-# 执行配置
-# ==========================================
+input_schema:
+  type: object
+  properties:
+    query:
+      type: string
+      description: 用户查询
+  required: [query]
+output_schema:
+  type: object
+  properties:
+    response:
+      type: string
 execution:
   timeout: 30
   stream_enabled: true
 ---
+
+（SKILL.md 正文：prose 指导 LLM 何时用、怎么用）
 ```
 
 ---
 
 ## 核心数据类
 
-### SkillResources（已实现）
+### SkillManifest（Discovery 阶段产物）
+
+```python
+@dataclass
+class SkillManifest:
+    name: str                      # 必需
+    description: str               # 必需
+    version: str = "1.0.0"
+    keywords: List[str] = []
+    tier: str = "optional"
+    category: str = ""
+    skill_path: str = ""
+    skill_md_path: str = ""
+    has_executor: bool = False
+    input_schema: Optional[Dict] = None
+    output_schema: Optional[Dict] = None
+```
+
+### SkillResources（Activation 阶段产物）
 
 ```python
 @dataclass
 class SkillResources:
-    skill_name: str
-    skill_path: str
-    instruction: str = ""           # SKILL.md 正文
-    metadata: Dict[str, Any]        # YAML 元数据
-    templates: List[TemplateContent]
-    examples: List[ExampleContent]
-    references: List[ReferenceContent]
-    scripts: List[ScriptContent]
-    loaded: bool = False
-    errors: List[str]
-```
-
-### IntentResult（已实现）
-
-```python
-@dataclass
-class IntentResult:
-    skill_name: Optional[str]       # 匹配的 Skill 名称
-    confidence: float               # 置信度 0.0-1.0
-    matched_keywords: List[str]     # 匹配的关键词
-    matched_intents: List[str]      # 匹配的意图
-```
-
-### SkillContext（已实现）
-
-```python
-@dataclass
-class SkillContext:
-    session_id: str
-    user_input: str
-    intent: str = ""
-    chat_history: str = ""
-    metadata: Dict[str, Any] = field(default_factory=dict)
-```
-
-### SkillResult（已实现）
-
-```python
-@dataclass
-class SkillResult:
-    success: bool
-    response: str
-    data: Dict[str, Any] = field(default_factory=dict)
-    error: str = ""
+    prose: str = ""                # SKILL.md 正文
+    references: Dict[str, str] = {}
+    templates: Dict[str, str] = {}
+    executor: Optional[Callable] = None
+    raw_content: str = ""
 ```
 
 ---
 
-## 已实现技能
+## 渐进式加载流程
 
-### sqlite-query-skill
-
-**功能**：SQLite 数据库人员信息查询
-
-```yaml
-name: sqlite-query-skill
-intents:
-  - database_query
-  - person_search
-keywords:
-  - 查询
-  - 人员
-  - 搜索
 ```
+Phase 1 - Discovery（启动时）
+  SkillDiscovery.discover_all()
+  → 扫描 skills/ 目录
+  → yaml.safe_load() 解析 YAML frontmatter
+  → SkillManifest（仅元数据，不加载重资源）
+  → SkillProvider._manifest_to_tool()
+  → 注册到 ToolRegistry
 
-**使用方式**（CLI 测试）：
-```python
-from skills.sqlite-query-skill.scripts.executor import execute
-result = execute({'user_input': '查询张三'}, {})
-print(result['response'])
-```
+Phase 2 - Activation（被 LLM 选中时，按需加载）
+  SkillActivation.activate(manifest)
+  → 加载 SKILL.md 正文（prose）
+  → 加载 executor.py（如果存在）
+  → 加载 references/、templates/
+  → SkillResources
 
----
-
-## 模块使用方式
-
-### IntentRecognizer
-
-```python
-from src.intent import IntentRecognizer
-
-recognizer = IntentRecognizer('skills')
-
-# 识别意图
-result = recognizer.recognize('查询张三')
-print(result.skill_name)      # 'sqlite-query-skill'
-print(result.confidence)      # 1.0
-print(result.matched_keywords) # ['查询']
-```
-
-### SkillExecutor
-
-```python
-import asyncio
-from src.skill_executor import SkillExecutor, SkillContext
-
-async def test():
-    executor = SkillExecutor('skills')
-
-    context = SkillContext(
-        session_id='test',
-        user_input='查询张三',
-        intent='database_query'
-    )
-
-    result = await executor.execute('sqlite-query-skill', context)
-    print(result.success)   # True
-    print(result.response)  # 查询结果
-
-asyncio.run(test())
-```
-
-### StreamAgent（集成 Skill）
-
-```python
-import asyncio
-from src.agent.stream_agent import StreamAgent
-
-async def test():
-    agent = StreamAgent('test-session')
-
-    # Skill 匹配成功 → 直接返回 Skill 结果
-    # Skill 未匹配 → 降级到 LLM
-    async for chunk in agent.chat_stream('查询张三'):
-        print(chunk, end='')
-
-asyncio.run(test())
+Phase 3 - Execution（执行时）
+  SkillExecution.execute(manifest, resources, context, input_data)
+  → 输入校验（如果定义了 input_schema）
+  → 执行 executor(context, input_data)
+  → 统一返回 ToolResult
 ```
 
 ---
 
-## 处理流程
+## SkillProvider 注册
 
-```
-用户输入
-    ↓
-StreamAgent.chat_stream()
-    ↓
-┌─────────────────────┐
-│ 1. 初始化 Skill 系统 │
-│ 2. 意图识别         │
-│    ↓                │
-│    有匹配 → 执行 Skill → 返回结果
-│    无匹配 → 调用 LLM → 返回结果
-└─────────────────────┘
-    ↓
-响应
+```python
+from src.tools.providers.skill_provider import SkillProvider
+
+# 在 FastAPI lifespan 中
+skill_provider = SkillProvider("skills")
+registered = skill_provider.register_to_registry(runtime.tool_registry)
+# 返回: ['big-data-study', 'frontend-design', 'skill-creator', 'sqlite-query-skill']
 ```
 
 ---
 
-## SkillLoader API
+## 工具执行路径
 
-```python
-from src.skill_loader import SkillLoader
-
-loader = SkillLoader("skills")
-
-# 列出所有 Skill
-skills = loader.list_skills()
-
-# 加载 Skill 元数据
-metadata = loader.load_skill("sqlite-query-skill")
-
-# 加载完整资源
-resources = loader.load("skills/sqlite-query-skill")
+```
+LLM Function Calling → tool_calls
+    ↓
+StreamAgent._execute_tool(tool_name, parameters)
+    ↓
+tool_registry.get(tool_name)  →  Tool 对象
+    ↓
+tool.execute(**parameters)
+    ↓
+handler 内部：
+  - 有 executor → SkillActivation + SkillExecution
+  - 无 executor → 返回 prose guidance（纯提示词 Skill）
+    ↓
+ToolResult
 ```
 
 ---
 
-## 2026-03-24 更新记录
+## 已注册的 Skills
 
-### 新增模块
+| Skill | 类型 | 有 executor | 说明 |
+|-------|------|------------|------|
+| `skill.sqlite-query-skill` | 执行型 | ✅ | SQLite 数据库查询 |
+| `skill.skill-creator` | 执行型 | ✅ | 创建/列出/验证 Skill |
+| `skill.big-data-study` | 执行型 | ✅ | 大数据学习助手 |
+| `skill.frontend-design` | 提示词型 | ❌ | 前端界面设计指导 |
 
-| 模块 | 文件 | 功能 |
-|------|------|------|
-| SkillRegistry | `src/agent/skill_registry.py` | 扫描 skills 目录，注册到 ToolRegistry |
+---
 
-### 核心功能
+## 如何创建新 Skill
 
-```python
-from src.agent.skill_registry import register_skills_to_registry
-
-# 注册所有 skills 到全局 ToolRegistry
-registered = register_skills_to_registry("skills")
-# 返回: ['sqlite-query-skill']
-
-# 检查注册结果
-from src.agent.tool_registry import get_global_registry
-registry = get_global_registry()
-print(registry.list_tool_names())
-# 输出: ['skill.sqlite-query-skill']
-```
-
-### 修复的问题
-
-| 问题 | 原因 | 解决方案 |
-|------|------|----------|
-| Skills 未注册到 ToolRegistry | 服务启动时未调用注册 | 在 `web/main.py` lifespan 中调用 `register_skills_to_registry` |
-| Skills 无法执行 | Tool 缺少 handler | 加载 `executor.py` 并创建异步 handler |
-
-### 工作流程（更新后）
-
-```
-服务启动
-    ↓
-web/main.py lifespan
-    ↓
-register_skills_to_registry('skills')
-    ↓
-┌─────────────────────────────────────┐
-│ 1. 扫描 skills/ 目录              │
-│ 2. 解析 SKILL.md 元数据           │
-│ 3. 加载 scripts/executor.py       │
-│ 4. 创建异步 handler               │
-│ 5. 注册到 ToolRegistry            │
-└─────────────────────────────────────┘
-    ↓
-LLM Function Calling
-    ↓
-AdapterFactory.route()
-    ↓
-┌─────────────────────────────────────┐
-│ 1. 查找适配器                      │
-│ 2. 若未找到，检查 ToolRegistry    │
-│ 3. 调用 Tool.handler 执行         │
-│ 4. 返回 ToolResponse              │
-└─────────────────────────────────────┘
-```
-
-### 验证结果
+### 执行型 Skill（有 executor.py）
 
 ```bash
-# 测试查询
-curl -X POST http://localhost:8000/api/chat/message \
-  -H "Content-Type: application/json" \
-  -d '{"message": "查询张三", "stream": false}'
+# 1. 复制模板
+cp -r skills/_skill-template skills/my-skill
 
-# 返回
-{
-  "session_id": "xxx",
-  "response": "根据查询结果，我找到了张三的信息：\n\n## 张三的个人信息\n..."
-}
+# 2. 编辑 skills/my-skill/SKILL.md
+
+# 3. 实现 skills/my-skill/scripts/executor.py
 ```
+
+executor.py 规范：
+
+```python
+async def execute(context: dict, input_data: dict) -> dict:
+    """context: {skill_path, session_id}
+       input_data: 用户输入参数
+       返回: {"success": bool, "data": ..., "response": ...}"""
+    return {"success": True, "response": "处理完成"}
+```
+
+### 纯提示词 Skill（无 executor.py）
+
+只需创建 `skills/my-skill/SKILL.md`：
+
+```markdown
+---
+name: my-skill
+description: 技能描述
+---
+
+（详细的 prose 指导内容，注入到系统提示词）
+```
+
+重启服务后自动发现和注册。
 
 ---
 
-*文档更新时间: 2026-03-24*
+*文档更新时间: 2026-05-21*

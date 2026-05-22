@@ -224,15 +224,3 @@ class ConversationMemory:
     async def list_sessions(self) -> List[str]:
         """列出所有会话 ID"""
         return list(self._sessions.keys())
-
-
-# 全局记忆管理器实例
-_memory_manager: Optional[ConversationMemory] = None
-
-
-def get_memory_manager() -> ConversationMemory:
-    """获取全局记忆管理器实例"""
-    global _memory_manager
-    if _memory_manager is None:
-        _memory_manager = ConversationMemory()
-    return _memory_manager

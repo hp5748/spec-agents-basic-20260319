@@ -428,26 +428,3 @@ class ToolRegistry:
     def __iter__(self):
         """迭代所有工具"""
         return iter(self._tools.values())
-
-
-# 全局单例
-_global_registry: Optional[ToolRegistry] = None
-
-
-def get_global_registry() -> ToolRegistry:
-    """
-    获取全局工具注册表
-
-    Returns:
-        ToolRegistry: 全局注册表实例
-    """
-    global _global_registry
-    if _global_registry is None:
-        _global_registry = ToolRegistry()
-    return _global_registry
-
-
-def reset_global_registry() -> None:
-    """重置全局注册表（主要用于测试）"""
-    global _global_registry
-    _global_registry = None

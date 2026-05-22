@@ -11,7 +11,6 @@ import logging
 from pathlib import Path
 from contextlib import asynccontextmanager
 
-# 加载环境变量（必须在其他导入之前）
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -21,89 +20,44 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from .routes import chat_router, session_router
-from ..memory import get_memory_manager
-from ..agent.skill_registry import register_skills_to_registry
+from .dependencies import set_runtime
+from ..core.runtime import Runtime
+from ..tools.providers.skill_provider import SkillProvider
+from ..tools.builtins import create_execute_python_tool
 
 
 logger = logging.getLogger(__name__)
 
-# 静态文件目录
 STATIC_DIR = Path(__file__).parent.parent.parent / "static"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
-    # 启动时初始化
     logger.info("正在初始化服务...")
 
-    # 初始化记忆管理器
-    memory_manager = get_memory_manager()
-    await memory_manager.initialize()
+    # 创建 Runtime 容器
+    runtime = Runtime()
+    await runtime.initialize()
 
-    # 注册 Skills 到 ToolRegistry
-    from pathlib import Path
+    # 通过 SkillProvider 注册 Skills（agentskills.io 标准）
     skills_dir = Path(__file__).parent.parent.parent / "skills"
-    registered = register_skills_to_registry(str(skills_dir))
+    skill_provider = SkillProvider(str(skills_dir))
+    registered = runtime.register_skill_provider(skill_provider)
     logger.info(f"已注册 {len(registered)} 个 Skills: {registered}")
 
-    # 注册 SubAgents 到 ToolRegistry
-    try:
-        from ..subagent.config import SubAgentLoader
-        from ..agent.tool import Tool, ToolType, ToolParameter, ToolResult
-        from ..agent.tool_registry import get_global_registry
+    # 注册内置工具
+    runtime.tool_registry.register_tool(create_execute_python_tool())
 
-        project_root = str(Path(__file__).parent.parent.parent)
-        loader = SubAgentLoader(project_root)
-        loaded_agents = loader.scan_and_load()
-        registry = get_global_registry()
-
-        for name, agent_instance in loaded_agents.items():
-            # 为每个 SubAgent 创建异步 handler
-            def make_handler(agent):
-                async def handler(**kwargs):
-                    from ...subagent.base_agent import SubAgentInput
-                    input_data = SubAgentInput(
-                        query=kwargs.get("query", str(kwargs)),
-                        session_id=kwargs.get("session_id", "default"),
-                    )
-                    result = await agent.process(input_data)
-                    return ToolResult(
-                        success=result.success,
-                        data=result.response if result.success else None,
-                        error=result.error,
-                    )
-                return handler
-
-            tool = Tool(
-                name=f"subagent.{name}",
-                type=ToolType.SUBAGENT,
-                description=agent_instance.config.description,
-                handler=make_handler(agent_instance),
-                parameters=[
-                    ToolParameter(
-                        name="query",
-                        type="string",
-                        description=f"发送给 {name} Agent 的查询内容",
-                        required=True,
-                    )
-                ],
-            )
-            registry.register_tool(tool)
-            logger.info(f"已注册 SubAgent: {name}")
-
-        if loaded_agents:
-            logger.info(f"已注册 {len(loaded_agents)} 个 SubAgents: {list(loaded_agents.keys())}")
-    except Exception as e:
-        logger.warning(f"SubAgent 注册失败（非致命）: {e}")
+    # 设置 Runtime 到依赖注入
+    set_runtime(runtime)
 
     logger.info("服务初始化完成")
-
     yield
 
     # 关闭时清理
     logger.info("正在关闭服务...")
-    await memory_manager.cleanup()
+    await runtime.shutdown()
     logger.info("服务已关闭")
 
 
@@ -112,7 +66,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Super Agent",
         description="智能对话 Agent，支持流式对话、记忆管理和 Skill 调用",
-        version="1.0.0",
+        version="2.0.0",
         lifespan=lifespan
     )
 
@@ -137,7 +91,6 @@ def create_app() -> FastAPI:
     # 首页路由
     @app.get("/", response_class=FileResponse)
     async def index():
-        """返回首页"""
         index_file = STATIC_DIR / "index.html"
         if index_file.exists():
             return FileResponse(str(index_file))
@@ -146,7 +99,6 @@ def create_app() -> FastAPI:
     # 健康检查
     @app.get("/health")
     async def health():
-        """健康检查"""
         return {"status": "healthy"}
 
     return app
@@ -159,13 +111,11 @@ app = create_app()
 if __name__ == "__main__":
     import uvicorn
 
-    # 配置日志
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     )
 
-    # 启动服务
     uvicorn.run(
         "src.web.main:app",
         host="0.0.0.0",

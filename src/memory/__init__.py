@@ -7,11 +7,10 @@
 - 对话总结
 """
 
-from .conversation import ConversationMemory, get_memory_manager
+from .conversation import ConversationMemory
 from .summarizer import ConversationSummarizer
 
 __all__ = [
     "ConversationMemory",
     "ConversationSummarizer",
-    "get_memory_manager",
 ]

@@ -29,6 +29,7 @@ const App = {
             sendBtn: document.getElementById('send-btn'),
             stopBtn: document.getElementById('stop-btn'),
             newChatBtn: document.getElementById('new-chat'),
+            refreshSkillsBtn: document.getElementById('refresh-skills'),
             clearHistoryBtn: document.getElementById('clear-history'),
             sessionIdEl: document.getElementById('session-id'),
             statusEl: document.getElementById('status'),
@@ -67,6 +68,9 @@ const App = {
 
         // 清空历史
         this.elements.clearHistoryBtn.addEventListener('click', () => this.clearHistory());
+
+        // 刷新 Skills
+        this.elements.refreshSkillsBtn.addEventListener('click', () => this.refreshSkills());
 
         // 历史列表：事件委托（替代逐项绑定）
         this.elements.historyList.addEventListener('click', (e) => {
@@ -307,6 +311,36 @@ const App = {
             this.newChat();
             this.refreshHistory();
         }
+    },
+
+    /**
+     * 热刷新 Skills
+     */
+    async refreshSkills() {
+        const btn = this.elements.refreshSkillsBtn;
+        if (btn.classList.contains('loading')) return;
+
+        btn.classList.add('loading');
+        btn.textContent = '刷新中...';
+
+        try {
+            const resp = await fetch('/api/chat/refresh-skills', { method: 'POST' });
+            const data = await resp.json();
+
+            if (data.success) {
+                btn.textContent = `已刷新 (${data.count})`;
+                this.setStatus('', `Skills 已刷新: ${data.count} 个`);
+            } else {
+                btn.textContent = '刷新失败';
+            }
+        } catch (e) {
+            btn.textContent = '刷新失败';
+        }
+
+        setTimeout(() => {
+            btn.classList.remove('loading');
+            btn.textContent = '刷新 Skills';
+        }, 2000);
     }
 };
 
